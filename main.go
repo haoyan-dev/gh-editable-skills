@@ -309,10 +309,7 @@ func uninstallSkill(args []string) error {
 	if name == "" {
 		return fmt.Errorf("skill name is required")
 	}
-	if agent == "" {
-		return fmt.Errorf("--agent is required for uninstall")
-	}
-	if agent != "claude" && agent != "copilot" && agent != "codex" {
+	if agent != "" && agent != "claude" && agent != "copilot" && agent != "codex" {
 		return fmt.Errorf("--agent must be claude, copilot, or codex")
 	}
 
@@ -328,9 +325,15 @@ func uninstallSkill(args []string) error {
 		if err := os.Remove(target); err != nil {
 			return fmt.Errorf("failed to remove link: %w", err)
 		}
-		fmt.Printf("Uninstalled editable skill '%s' from %s/%s.\n", name, scope, agent)
+		agentLabel := agent
+		if agentLabel == "" {
+			agentLabel = "agents"
+		}
+		fmt.Printf("Uninstalled editable skill '%s' from %s/%s.\n", name, scope, agentLabel)
 	} else if fi.IsDir() {
-		return fmt.Errorf("'%s' is a static install — use 'gh skill uninstall %s' to remove it", name, name)
+		return fmt.Errorf("'%s' is a static install — remove it manually at %s", name, target)
+	} else {
+		return fmt.Errorf("unexpected entry at %s: not a link or directory", target)
 	}
 	return nil
 }
