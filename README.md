@@ -9,6 +9,9 @@ A GitHub CLI extension for developing agent skills in "editable" mode — analog
 
 Instead of copying a skill directory into an agent's skills folder, it creates a symlink (or NTFS junction on Windows) so the agent always reads your live local files. Edit the skill, reload the agent — no reinstall needed.
 
+> **Scope:** This extension handles editable (development) installs only.
+> For installing published skills from a registry, use [`gh skill install`](https://cli.github.com/manual/gh_skill_install) instead.
+
 ## Installation
 
 ```bash
@@ -31,6 +34,8 @@ gh editable-skills list
 
 Install a skill directory as a live editable link.
 
+> For static (production) installs from a registry, use `gh skill install <owner>/<skill>` instead.
+
 ```
 gh editable-skills install -e <path> [--agent claude|copilot|codex] [--scope user|project]
 ```
@@ -45,7 +50,7 @@ Behavior:
 
 - Validates the directory contains a `SKILL.md` with `name:` and `description:` frontmatter before linking.
 - If an editable install already exists under that name, it is replaced.
-- Refuses to overwrite an existing static (non-link) install; uninstall it first.
+- Refuses to overwrite an existing static (non-link) install; use `gh skill uninstall <name>` first.
 
 Examples:
 
@@ -74,7 +79,9 @@ Output columns: `Type`, `Name`, `Scope`, `Path`
 
 ### `uninstall <name>`
 
-Remove an installed skill or editable link.
+Remove an **editable** skill link.
+
+> To remove a static install, use `gh skill uninstall <name>` instead.
 
 ```
 gh editable-skills uninstall <name> --agent <agent> [--scope user|project]

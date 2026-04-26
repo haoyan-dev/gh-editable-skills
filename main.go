@@ -211,12 +211,8 @@ func installEditable(args []string) error {
 			return fmt.Errorf("failed to remove existing link: %w", err)
 		}
 	} else if fi2, err := os.Stat(target); err == nil && fi2.IsDir() {
-		agentLabel := agent
-		if agentLabel == "" {
-			agentLabel = "default"
-		}
-		return fmt.Errorf("'%s' is already installed as a static skill at %s\n       Run 'gh editable-skills uninstall %s --agent %s --scope %s' first.",
-			skillName, target, skillName, agentLabel, scope)
+		return fmt.Errorf("'%s' is already installed as a static skill at %s\n       To remove it, run: gh skill uninstall %s",
+			skillName, target, skillName)
 	}
 
 	if err := createLink(absPath, target); err != nil {
@@ -334,10 +330,7 @@ func uninstallSkill(args []string) error {
 		}
 		fmt.Printf("Uninstalled editable skill '%s' from %s/%s.\n", name, scope, agent)
 	} else if fi.IsDir() {
-		if err := os.RemoveAll(target); err != nil {
-			return fmt.Errorf("failed to remove skill directory: %w", err)
-		}
-		fmt.Printf("Uninstalled static skill '%s' from %s/%s.\n", name, scope, agent)
+		return fmt.Errorf("'%s' is a static install — use 'gh skill uninstall %s' to remove it", name, name)
 	}
 	return nil
 }
@@ -360,8 +353,8 @@ func main() {
 				os.Exit(1)
 			}
 		} else {
-			fmt.Fprintln(os.Stderr, "Error: 'gh editable-skills install' requires the --editable / -e flag.")
-			fmt.Fprintln(os.Stderr, "       This extension is for editable (dev) installs only.")
+			fmt.Fprintln(os.Stderr, "This extension handles editable (dev) installs only.")
+			fmt.Fprintln(os.Stderr, "For static installs, use: gh skill install <owner>/<skill>")
 			os.Exit(1)
 		}
 	case "list":
