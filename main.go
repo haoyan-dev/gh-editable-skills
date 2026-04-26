@@ -19,18 +19,77 @@ Commands:
   install -e <path> [--agent claude|copilot|codex] [--scope user|project]
                        Install a skill directory as a live link (editable mode)
   list                 List all installed skills across all scopes and agents
-  uninstall <name> --agent <agent> [--scope user|project]
+  uninstall <name> [--agent <agent>] [--scope user|project]
                        Remove an installed skill or link
 
 Options:
   --agent   Target agent: claude, copilot, codex (default: agent-neutral ~/.agents/skills)
   --scope   Installation scope: project (default) | user
+  --help    Show help for a command
 
 Examples:
   gh editable-skills install -e .
   gh editable-skills install -e ./my-skill --agent claude --scope project
   gh editable-skills list
+  gh editable-skills uninstall my-skill
   gh editable-skills uninstall my-skill --agent claude
+
+Run 'gh editable-skills <command> --help' for command-specific help.
+`)
+}
+
+func usageInstall() {
+	fmt.Print(`Usage: gh editable-skills install -e <path> [options]
+
+Install a skill directory as a live editable link (symlink or NTFS junction).
+The agent always reads through the link, so local edits take effect immediately.
+
+Arguments:
+  <path>    Path to the skill directory (must contain a valid SKILL.md)
+
+Options:
+  --agent   Target agent: claude, copilot, codex (default: agent-neutral ~/.agents/skills)
+  --scope   Installation scope: project (default) | user
+  --help    Show this help message
+
+Examples:
+  gh editable-skills install -e .
+  gh editable-skills install -e ./my-skill
+  gh editable-skills install -e ./my-skill --agent claude
+  gh editable-skills install -e ./my-skill --agent copilot --scope user
+`)
+}
+
+func usageList() {
+	fmt.Print(`Usage: gh editable-skills list
+
+List all installed skills across all scopes and agents.
+
+  [E]  Editable install (symlink or NTFS junction)
+  [S]  Static install (copied directory)
+
+Options:
+  --help    Show this help message
+`)
+}
+
+func usageUninstall() {
+	fmt.Print(`Usage: gh editable-skills uninstall <name> [options]
+
+Remove an installed skill or editable link.
+
+Arguments:
+  <name>    Name of the skill to remove
+
+Options:
+  --agent   Target agent: claude, copilot, codex (default: agent-neutral ~/.agents/skills)
+  --scope   Installation scope: project (default) | user
+  --help    Show this help message
+
+Examples:
+  gh editable-skills uninstall my-skill
+  gh editable-skills uninstall my-skill --agent claude
+  gh editable-skills uninstall my-skill --agent copilot --scope user
 `)
 }
 
@@ -350,6 +409,10 @@ func main() {
 	switch os.Args[1] {
 	case "install":
 		args := os.Args[2:]
+		if len(args) > 0 && (args[0] == "--help" || args[0] == "-h") {
+			usageInstall()
+			return
+		}
 		if len(args) > 0 && (args[0] == "-e" || args[0] == "--editable") {
 			if err := installEditable(args[1:]); err != nil {
 				fmt.Fprintln(os.Stderr, "Error:", err)
@@ -361,11 +424,19 @@ func main() {
 			os.Exit(1)
 		}
 	case "list":
+		if len(os.Args) > 2 && (os.Args[2] == "--help" || os.Args[2] == "-h") {
+			usageList()
+			return
+		}
 		if err := listSkills(); err != nil {
 			fmt.Fprintln(os.Stderr, "Error:", err)
 			os.Exit(1)
 		}
 	case "uninstall":
+		if len(os.Args) > 2 && (os.Args[2] == "--help" || os.Args[2] == "-h") {
+			usageUninstall()
+			return
+		}
 		if err := uninstallSkill(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "Error:", err)
 			os.Exit(1)
