@@ -24,7 +24,7 @@ Commands:
 
 Options:
   --agent   Target agent: claude, copilot, codex (default: agent-neutral ~/.agents/skills)
-  --scope   Installation scope: user (default) | project (current directory)
+  --scope   Installation scope: project (default) | user
 
 Examples:
   gh editable-skills install -e .
@@ -108,7 +108,7 @@ func isEditableLink(path string) bool {
 	if fi.Mode()&os.ModeSymlink != 0 {
 		return true
 	}
-	if runtime.GOOS == "windows" && fi.IsDir() {
+	if runtime.GOOS == "windows" && (fi.IsDir() || fi.Mode()&os.ModeIrregular != 0) {
 		out, err := exec.Command("cmd", "/c", "fsutil", "reparsepoint", "query", path).Output()
 		return err == nil && strings.Contains(string(out), "Reparse Tag Value")
 	}
@@ -149,7 +149,7 @@ func createLink(src, dst string) error {
 // ---------------------------------------------------------------------------
 func installEditable(args []string) error {
 	var path, agent, scope string
-	scope = "user"
+	scope = "project"
 
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
@@ -286,7 +286,7 @@ func listSkills() error {
 // ---------------------------------------------------------------------------
 func uninstallSkill(args []string) error {
 	var name, agent, scope string
-	scope = "user"
+	scope = "project"
 
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
