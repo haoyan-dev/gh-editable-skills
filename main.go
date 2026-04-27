@@ -148,13 +148,16 @@ func detectGitRemote(path string) (owner, repo string) {
 		return "", ""
 	}
 	url := strings.TrimSpace(string(out))
-	// Match HTTPS:     https://github.com/owner/repo(.git)?
-	// Match SSH:       git@github.com:owner/repo(.git)?
-	// Match SSH alias: git@github-ts:owner/repo(.git)?  (any host alias)
+	// Match HTTPS:              https://github.com/owner/repo(.git)?
+	// Match SSH:                git@github.com:owner/repo(.git)?
+	// Match SSH alias (user@):  git@github-ts:owner/repo(.git)?  (any host alias)
+	// Match SSH config alias:   github-dev:owner/repo(.git)?     (bare alias, no user@)
 	reHTTPS := regexp.MustCompile(`github\.com/([^/]+)/([^/\s]+?)(?:\.git)?$`)
 	reSSH := regexp.MustCompile(`github\.com:([^/]+)/([^/\s]+?)(?:\.git)?$`)
 	reSSHAlias := regexp.MustCompile(`[^@\s]+@[^:]+:([^/\s]+)/([^/\s]+?)(?:\.git)?$`)
-	for _, re := range []*regexp.Regexp{reHTTPS, reSSH, reSSHAlias} {
+	// Bare SSH config alias: at least 2 chars before the colon (excludes Windows drive letters).
+	reBareAlias := regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]+:([^/\s]+)/([^/\s]+?)(?:\.git)?$`)
+	for _, re := range []*regexp.Regexp{reHTTPS, reSSH, reSSHAlias, reBareAlias} {
 		if m := re.FindStringSubmatch(url); m != nil {
 			return m[1], m[2]
 		}
