@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -91,6 +92,71 @@ Examples:
   gh editable-skills uninstall my-skill --agent claude
   gh editable-skills uninstall my-skill --agent copilot --scope user
 `)
+}
+
+// ---------------------------------------------------------------------------
+// Manifest — persists metadata about installed skills per skills directory.
+// Stored as .skills-manifest.json in each skills dir.
+// ---------------------------------------------------------------------------
+
+const manifestFileName = ".skills-manifest.json"
+
+// ManifestEntry records provenance metadata for an installed skill.
+type ManifestEntry struct {
+	Name   string `json:"name"`
+	Owner  string `json:"owner,omitempty"`
+	Repo   string `json:"repo,omitempty"`
+	Source string `json:"source"`
+}
+
+// Manifest is the top-level manifest structure.
+type Manifest struct {
+	Skills map[string]ManifestEntry `json:"skills"`
+}
+
+// loadManifest reads the manifest for skillsDir; returns empty manifest on any error.
+func loadManifest(skillsDir string) Manifest {
+	p := filepath.Join(skillsDir, manifestFileName)
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return Manifest{Skills: make(map[string]ManifestEntry)}
+	}
+	var m Manifest
+	if err := json.Unmarshal(data, &m); err != nil || m.Skills == nil {
+		return Manifest{Skills: make(map[string]ManifestEntry)}
+	}
+	return m
+}
+
+// saveManifest writes the manifest for skillsDir.
+func saveManifest(skillsDir string, m Manifest) error {
+	data, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(skillsDir, manifestFileName), data, 0644)
+}
+
+// detectGitRemote extracts (owner, repo) from the git origin remote URL at path.
+// Returns ("", "") on any error or if the remote is not a github.com URL.
+func detectGitRemote(path string) (owner, repo string) {
+	out, err := exec.Command("git", "-C", path, "remote", "get-url", "origin").Output()
+	if err != nil {
+		return "", ""
+	}
+	url := strings.TrimSpace(string(out))
+	// Match HTTPS:     https://github.com/owner/repo(.git)?
+	// Match SSH:       git@github.com:owner/repo(.git)?
+	// Match SSH alias: git@github-ts:owner/repo(.git)?  (any host alias)
+	reHTTPS := regexp.MustCompile(`github\.com/([^/]+)/([^/\s]+?)(?:\.git)?$`)
+	reSSH := regexp.MustCompile(`github\.com:([^/]+)/([^/\s]+?)(?:\.git)?$`)
+	reSSHAlias := regexp.MustCompile(`[^@\s]+@[^:]+:([^/\s]+)/([^/\s]+?)(?:\.git)?$`)
+	for _, re := range []*regexp.Regexp{reHTTPS, reSSH, reSSHAlias} {
+		if m := re.FindStringSubmatch(url); m != nil {
+			return m[1], m[2]
+		}
+	}
+	return "", ""
 }
 
 // ---------------------------------------------------------------------------
@@ -204,6 +270,106 @@ func createLink(src, dst string) error {
 }
 
 // ---------------------------------------------------------------------------
+// scanSkillDirs walks root and returns paths of subdirectories that contain
+// a SKILL.md file.  It skips .git, node_modules, and hidden directories.
+// The root itself is never returned even if it contains SKILL.md (the caller
+// handles that case separately).
+// ---------------------------------------------------------------------------
+func scanSkillDirs(root string) ([]string, error) {
+	var found []string
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil // skip unreadable entries
+		}
+		if !d.IsDir() {
+			return nil
+		}
+		name := d.Name()
+		// Skip the root itself.
+		if path == root {
+			return nil
+		}
+		// Skip hidden dirs, .git, and node_modules.
+		if strings.HasPrefix(name, ".") || name == "node_modules" {
+			return filepath.SkipDir
+		}
+		// Check for SKILL.md.
+		if _, statErr := os.Stat(filepath.Join(path, "SKILL.md")); statErr == nil {
+			found = append(found, path)
+			return filepath.SkipDir // don't descend into a skill dir
+		}
+		return nil
+	})
+	return found, err
+}
+
+// ---------------------------------------------------------------------------
+// promptKeepOrReplace asks the user whether to keep the existing install or
+// replace it.  Returns true if the user chooses replace.
+// ---------------------------------------------------------------------------
+func promptKeepOrReplace(skillName, existingSource string) bool {
+	fmt.Printf("Skill '%s' is already installed (source: %s).\n", skillName, existingSource)
+	fmt.Print("  [k]eep / [r]eplace? ")
+	scanner := bufio.NewScanner(os.Stdin)
+	if scanner.Scan() {
+		answer := strings.TrimSpace(strings.ToLower(scanner.Text()))
+		return answer == "r" || answer == "replace"
+	}
+	return false
+}
+
+// ---------------------------------------------------------------------------
+// installSingleSkill links one skill directory into skillsDir and updates the
+// manifest.  owner/repo may be empty if the git remote could not be detected.
+// ---------------------------------------------------------------------------
+func installSingleSkill(absPath, skillsDir, owner, repo string) error {
+	skillName, err := checkSkill(absPath)
+	if err != nil {
+		return err
+	}
+
+	target := filepath.Join(skillsDir, skillName)
+
+	// --- Duplicate detection via manifest ---
+	manifest := loadManifest(skillsDir)
+	if existing, ok := manifest.Skills[skillName]; ok {
+		if existing.Source != absPath {
+			if !promptKeepOrReplace(skillName, existing.Source) {
+				fmt.Printf("Keeping existing install of '%s'.\n", skillName)
+				return nil
+			}
+		}
+		// Same source or user chose replace — remove current link/dir below.
+	}
+
+	// --- Filesystem state ---
+	if isEditableLink(target) {
+		fmt.Printf("Replacing existing editable install at %s\n", target)
+		if err := os.Remove(target); err != nil {
+			return fmt.Errorf("failed to remove existing link: %w", err)
+		}
+	} else if fi2, err2 := os.Stat(target); err2 == nil && fi2.IsDir() {
+		return fmt.Errorf("'%s' is already installed as a static skill at %s\n       To remove it, run: gh skill uninstall %s",
+			skillName, target, skillName)
+	}
+
+	if err := createLink(absPath, target); err != nil {
+		return err
+	}
+
+	// --- Update manifest ---
+	manifest.Skills[skillName] = ManifestEntry{
+		Name:   skillName,
+		Owner:  owner,
+		Repo:   repo,
+		Source: absPath,
+	}
+	_ = saveManifest(skillsDir, manifest) // non-fatal
+
+	return nil
+}
+
+// ---------------------------------------------------------------------------
 // installEditable implements: install -e <path> [--agent ...] [--scope ...]
 // ---------------------------------------------------------------------------
 func installEditable(args []string) error {
@@ -252,39 +418,69 @@ func installEditable(args []string) error {
 		return fmt.Errorf("path does not exist or is not a directory: %s", absPath)
 	}
 
-	skillName, err := checkSkill(absPath)
-	if err != nil {
-		return err
-	}
-
 	skillsDir := getSkillsDir(agent, scope)
-	target := filepath.Join(skillsDir, skillName)
-
 	if err := os.MkdirAll(skillsDir, 0755); err != nil {
 		return fmt.Errorf("cannot create skills directory %s: %w", skillsDir, err)
-	}
-
-	if isEditableLink(target) {
-		fmt.Printf("Replacing existing editable install at %s\n", target)
-		if err := os.Remove(target); err != nil {
-			return fmt.Errorf("failed to remove existing link: %w", err)
-		}
-	} else if fi2, err := os.Stat(target); err == nil && fi2.IsDir() {
-		return fmt.Errorf("'%s' is already installed as a static skill at %s\n       To remove it, run: gh skill uninstall %s",
-			skillName, target, skillName)
-	}
-
-	if err := createLink(absPath, target); err != nil {
-		return err
 	}
 
 	agentLabel := agent
 	if agentLabel == "" {
 		agentLabel = "agents"
 	}
-	fmt.Printf("Installed '%s' in editable mode.\n", skillName)
+
+	owner, repo := detectGitRemote(absPath)
+
+	// Single-skill path: SKILL.md exists at the root of absPath.
+	if _, statErr := os.Stat(filepath.Join(absPath, "SKILL.md")); statErr == nil {
+		skillName, err := checkSkill(absPath)
+		if err != nil {
+			return err
+		}
+		if err := installSingleSkill(absPath, skillsDir, owner, repo); err != nil {
+			return err
+		}
+		target := filepath.Join(skillsDir, skillName)
+		fmt.Printf("Installed '%s' in editable mode.\n", skillName)
+		fmt.Printf("  Scope : %s/%s\n", scope, agentLabel)
+		fmt.Printf("  Link  : %s -> %s\n", target, absPath)
+		if owner != "" && repo != "" {
+			fmt.Printf("  Source: %s/%s\n", owner, repo)
+		}
+		return nil
+	}
+
+	// Repo-scan path: no SKILL.md at root — scan for skill subdirectories.
+	skillDirs, err := scanSkillDirs(absPath)
+	if err != nil {
+		return fmt.Errorf("error scanning %s: %w", absPath, err)
+	}
+	if len(skillDirs) == 0 {
+		return fmt.Errorf("no skills found in %s (no subdirectory contains a SKILL.md)", absPath)
+	}
+
+	fmt.Printf("Found %d skill(s) in %s\n\n", len(skillDirs), absPath)
+	installed := 0
+	for _, dir := range skillDirs {
+		skillName, checkErr := checkSkill(dir)
+		if checkErr != nil {
+			fmt.Fprintf(os.Stderr, "  Skipping %s: %v\n", dir, checkErr)
+			continue
+		}
+		if err := installSingleSkill(dir, skillsDir, owner, repo); err != nil {
+			fmt.Fprintf(os.Stderr, "  Error installing '%s': %v\n", skillName, err)
+			continue
+		}
+		target := filepath.Join(skillsDir, skillName)
+		fmt.Printf("  Installed '%s'\n", skillName)
+		fmt.Printf("    Link: %s -> %s\n", target, dir)
+		installed++
+	}
+
+	fmt.Printf("\n%d/%d skill(s) installed.\n", installed, len(skillDirs))
 	fmt.Printf("  Scope : %s/%s\n", scope, agentLabel)
-	fmt.Printf("  Link  : %s -> %s\n", target, absPath)
+	if owner != "" && repo != "" {
+		fmt.Printf("  Source: %s/%s\n", owner, repo)
+	}
 	return nil
 }
 
@@ -305,23 +501,31 @@ func listSkills() error {
 	}
 
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintf(w, "Type\tName\tScope\tPath\n")
-	fmt.Fprintf(w, "----\t------------------------\t------------------\t----\n")
+	fmt.Fprintf(w, "Type\tName\tScope\tSource\tPath\n")
+	fmt.Fprintf(w, "----\t------------------------\t------------------\t-----------------------\t----\n")
 
 	found := false
 	for _, e := range entries {
+		manifest := loadManifest(e.dir)
 		items, err := os.ReadDir(e.dir)
 		if err != nil {
 			continue
 		}
 		for _, item := range items {
+			if item.Name() == manifestFileName {
+				continue // skip the manifest file itself
+			}
 			itemPath := filepath.Join(e.dir, item.Name())
 			found = true
+			sourceLabel := ""
+			if entry, ok := manifest.Skills[item.Name()]; ok && entry.Owner != "" && entry.Repo != "" {
+				sourceLabel = entry.Owner + "/" + entry.Repo
+			}
 			if isEditableLink(itemPath) {
 				target := getLinkTarget(itemPath)
-				fmt.Fprintf(w, "[E]\t%s\t%s\t%s -> %s\n", item.Name(), e.label, itemPath, target)
+				fmt.Fprintf(w, "[E]\t%s\t%s\t%s\t%s -> %s\n", item.Name(), e.label, sourceLabel, itemPath, target)
 			} else if item.IsDir() {
-				fmt.Fprintf(w, "[S]\t%s\t%s\t%s\n", item.Name(), e.label, itemPath)
+				fmt.Fprintf(w, "[S]\t%s\t%s\t%s\t%s\n", item.Name(), e.label, sourceLabel, itemPath)
 			}
 		}
 	}
@@ -384,6 +588,11 @@ func uninstallSkill(args []string) error {
 		if err := os.Remove(target); err != nil {
 			return fmt.Errorf("failed to remove link: %w", err)
 		}
+		// Remove from manifest.
+		manifest := loadManifest(skillsDir)
+		delete(manifest.Skills, name)
+		_ = saveManifest(skillsDir, manifest)
+
 		agentLabel := agent
 		if agentLabel == "" {
 			agentLabel = "agents"
