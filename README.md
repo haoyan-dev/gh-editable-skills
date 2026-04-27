@@ -21,8 +21,11 @@ gh extension install haoyan-dev/gh-editable-skills
 ## Quick start
 
 ```bash
-# Install the skill in the current directory for Claude (user scope)
-gh editable-skills install -e . --agent claude
+# Install the skill in the current directory for the project scope (default)
+gh editable-skills install .
+
+# Install a specific skill from a repo of skills
+gh editable-skills install ./my-skills-repo create-docs --agent copilot
 
 # Verify it's linked
 gh editable-skills list
@@ -30,34 +33,39 @@ gh editable-skills list
 
 ## Commands
 
-### `install -e <path>`
+### `install <path> [skill-name]`
 
-Install a skill directory as a live editable link.
+Install a skill directory (or all skills in a repo) as a live editable link.
 
 > For static (production) installs from a registry, use `gh skill install <owner>/<skill>` instead.
 
 ```
-gh editable-skills install -e <path> [--agent claude|copilot|codex] [--scope user|project]
+gh editable-skills install <path> [skill-name] [--agent claude|copilot|codex] [--scope user|project]
 ```
 
-| Flag                | Default                            | Description                                              |
-| ------------------- | ---------------------------------- | -------------------------------------------------------- |
-| `-e` / `--editable` | required                           | Path to the skill directory                              |
-| `--agent`           | (agent-neutral `~/.agents/skills`) | Target agent: `claude`, `copilot`, or `codex`            |
-| `--scope`           | `user`                             | `user` (home directory) or `project` (current directory) |
+| Argument / Flag | Default                            | Description                                                    |
+| --------------- | ---------------------------------- | -------------------------------------------------------------- |
+| `<path>`        | required                           | Path to a skill directory or a repo containing multiple skills |
+| `[skill-name]`  | (all skills)                       | Name of a specific skill to install from a multi-skill repo    |
+| `--agent`       | (agent-neutral `~/.agents/skills`) | Target agent: `claude`, `copilot`, or `codex`                  |
+| `--scope`       | `project`                          | `project` (current directory) or `user` (home directory)       |
 
 Behavior:
 
-- Validates the directory contains a `SKILL.md` with `name:` and `description:` frontmatter before linking.
-- If an editable install already exists under that name, it is replaced.
+- Validates each skill directory contains a `SKILL.md` with `name:` and `description:` frontmatter before linking.
+- If `<path>` itself contains a `SKILL.md`, it is installed as a single skill.
+- If `<path>` has no root `SKILL.md`, subdirectories are scanned and all discovered skills are installed; supply `[skill-name]` to install only one.
+- If an editable install already exists for the same source, it is silently replaced. If the name exists from a different source, you are prompted to keep or replace.
 - Refuses to overwrite an existing static (non-link) install; use `gh skill uninstall <name>` first.
+- Provenance (`owner/repo` from the `git` remote) is recorded in a `.skills-manifest.json` file in the skills directory.
 
 Examples:
 
 ```bash
-gh editable-skills install -e .
-gh editable-skills install -e ./my-skill --agent claude
-gh editable-skills install -e ./my-skill --agent copilot --scope project
+gh editable-skills install .
+gh editable-skills install ./my-skill --agent claude
+gh editable-skills install ./my-skill --agent copilot --scope user
+gh editable-skills install ./my-skills-repo create-docs --agent copilot
 ```
 
 ---
@@ -84,10 +92,10 @@ Remove an **editable** skill link.
 > To remove a static install, use `gh skill uninstall <name>` instead.
 
 ```
-gh editable-skills uninstall <name> --agent <agent> [--scope user|project]
+gh editable-skills uninstall <name> [--agent <agent>] [--scope user|project]
 ```
 
-`--agent` is required. `--scope` defaults to `user`.
+`--scope` defaults to `project`.
 
 Example:
 
