@@ -17,7 +17,7 @@ func usage() {
 	fmt.Print(`Usage: gh editable-skills <command> [options]
 
 Commands:
-  install -e <path> [--agent claude|copilot|codex] [--scope user|project]
+  install <path> [--agent claude|copilot|codex] [--scope user|project]
                        Install a skill directory as a live link (editable mode)
   list                 List all installed skills across all scopes and agents
   uninstall <name> [--agent <agent>] [--scope user|project]
@@ -29,8 +29,8 @@ Options:
   --help    Show help for a command
 
 Examples:
-  gh editable-skills install -e .
-  gh editable-skills install -e ./my-skill --agent claude --scope project
+  gh editable-skills install .
+  gh editable-skills install ./my-skill --agent claude --scope project
   gh editable-skills list
   gh editable-skills uninstall my-skill
   gh editable-skills uninstall my-skill --agent claude
@@ -40,13 +40,15 @@ Run 'gh editable-skills <command> --help' for command-specific help.
 }
 
 func usageInstall() {
-	fmt.Print(`Usage: gh editable-skills install -e <path> [options]
+	fmt.Print(`Usage: gh editable-skills install <path> [skill-name] [options]
 
 Install a skill directory as a live editable link (symlink or NTFS junction).
 The agent always reads through the link, so local edits take effect immediately.
 
 Arguments:
-  <path>    Path to the skill directory (must contain a valid SKILL.md)
+  <path>         Path to a skill directory or a repo containing multiple skills
+  [skill-name]   (optional) Name of a specific skill to install from the repo;
+                 if omitted, all skills found in <path> are installed
 
 Options:
   --agent   Target agent: claude, copilot, codex (default: agent-neutral ~/.agents/skills)
@@ -54,10 +56,11 @@ Options:
   --help    Show this help message
 
 Examples:
-  gh editable-skills install -e .
-  gh editable-skills install -e ./my-skill
-  gh editable-skills install -e ./my-skill --agent claude
-  gh editable-skills install -e ./my-skill --agent copilot --scope user
+  gh editable-skills install .
+  gh editable-skills install ./my-skill
+  gh editable-skills install ./my-repo create-docs
+  gh editable-skills install ./my-skill --agent claude
+  gh editable-skills install ./my-skill --agent copilot --scope user
 `)
 }
 
@@ -373,7 +376,7 @@ func installSingleSkill(absPath, skillsDir, owner, repo string) error {
 // installEditable implements: install -e <path> [--agent ...] [--scope ...]
 // ---------------------------------------------------------------------------
 func installEditable(args []string) error {
-	var path, agent, scope string
+	var path, skillName, agent, scope string
 	scope = "project"
 
 	for i := 0; i < len(args); i++ {
@@ -394,7 +397,13 @@ func installEditable(args []string) error {
 			if strings.HasPrefix(args[i], "-") {
 				return fmt.Errorf("unknown option '%s'", args[i])
 			}
-			path = args[i]
+			if path == "" {
+				path = args[i]
+			} else if skillName == "" {
+				skillName = args[i]
+			} else {
+				return fmt.Errorf("unexpected argument '%s'", args[i])
+			}
 		}
 	}
 
@@ -458,20 +467,54 @@ func installEditable(args []string) error {
 		return fmt.Errorf("no skills found in %s (no subdirectory contains a SKILL.md)", absPath)
 	}
 
+	// If a specific skill name was requested, filter to that one.
+	if skillName != "" {
+		var matched string
+		for _, dir := range skillDirs {
+			if filepath.Base(dir) == skillName {
+				matched = dir
+				break
+			}
+			// Also try matching by SKILL.md name field.
+			if n, err2 := checkSkill(dir); err2 == nil && n == skillName {
+				matched = dir
+				break
+			}
+		}
+		if matched == "" {
+			return fmt.Errorf("skill '%s' not found in %s", skillName, absPath)
+		}
+		name, err := checkSkill(matched)
+		if err != nil {
+			return err
+		}
+		if err := installSingleSkill(matched, skillsDir, owner, repo); err != nil {
+			return err
+		}
+		target := filepath.Join(skillsDir, name)
+		fmt.Printf("Installed '%s' in editable mode.\n", name)
+		fmt.Printf("  Scope : %s/%s\n", scope, agentLabel)
+		fmt.Printf("  Link  : %s -> %s\n", target, matched)
+		if owner != "" && repo != "" {
+			fmt.Printf("  Source: %s/%s\n", owner, repo)
+		}
+		return nil
+	}
+
 	fmt.Printf("Found %d skill(s) in %s\n\n", len(skillDirs), absPath)
 	installed := 0
 	for _, dir := range skillDirs {
-		skillName, checkErr := checkSkill(dir)
+		name, checkErr := checkSkill(dir)
 		if checkErr != nil {
 			fmt.Fprintf(os.Stderr, "  Skipping %s: %v\n", dir, checkErr)
 			continue
 		}
 		if err := installSingleSkill(dir, skillsDir, owner, repo); err != nil {
-			fmt.Fprintf(os.Stderr, "  Error installing '%s': %v\n", skillName, err)
+			fmt.Fprintf(os.Stderr, "  Error installing '%s': %v\n", name, err)
 			continue
 		}
-		target := filepath.Join(skillsDir, skillName)
-		fmt.Printf("  Installed '%s'\n", skillName)
+		target := filepath.Join(skillsDir, name)
+		fmt.Printf("  Installed '%s'\n", name)
 		fmt.Printf("    Link: %s -> %s\n", target, dir)
 		installed++
 	}
@@ -622,14 +665,8 @@ func main() {
 			usageInstall()
 			return
 		}
-		if len(args) > 0 && (args[0] == "-e" || args[0] == "--editable") {
-			if err := installEditable(args[1:]); err != nil {
-				fmt.Fprintln(os.Stderr, "Error:", err)
-				os.Exit(1)
-			}
-		} else {
-			fmt.Fprintln(os.Stderr, "This extension handles editable (dev) installs only.")
-			fmt.Fprintln(os.Stderr, "For static installs, use: gh skill install <owner>/<skill>")
+		if err := installEditable(args); err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
 			os.Exit(1)
 		}
 	case "list":
